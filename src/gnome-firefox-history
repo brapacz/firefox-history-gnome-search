@@ -1,0 +1,188 @@
+#!/usr/bin/python3 -I
+"""Local GNOME SearchProvider2 for HTTP(S) history. Never send queries to Firefox."""
+import configparser
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
+from gi.repository import Gio, GLib
+
+NAME = "local.FirefoxHistory"
+OBJECT = "/local/FirefoxHistory/SearchProvider"
+IFACE = "org.gnome.Shell.SearchProvider2"
+FIREFOX = "/usr/bin/firefox" if os.access("/usr/bin/firefox", os.X_OK) else "/snap/bin/firefox"
+CONFIG = Path(GLib.get_user_config_dir())
+PIN = CONFIG / "gnome-firefox-history" / "profile"
+HOME = Path.home()
+XML = f"""<node><interface name="{IFACE}">
+<method name="GetInitialResultSet"><arg type="as" direction="in"/>
+<arg type="as" direction="out"/></method>
+<method name="GetSubsearchResultSet"><arg type="as" direction="in"/>
+<arg type="as" direction="in"/><arg type="as" direction="out"/></method>
+<method name="GetResultMetas"><arg type="as" direction="in"/>
+<arg type="aa{{sv}}" direction="out"/></method>
+<method name="ActivateResult"><arg type="s" direction="in"/>
+<arg type="as" direction="in"/><arg type="u" direction="in"/></method>
+<method name="LaunchSearch"><arg type="as" direction="in"/>
+<arg type="u" direction="in"/></method></interface></node>"""
+NODE = Gio.DBusNodeInfo.new_for_xml(XML)
+
+
+def database():
+    if PIN.is_file():
+        path = Path(PIN.read_text().strip()).expanduser()
+        if path.is_absolute() and (path / "places.sqlite").is_file():
+            return path / "places.sqlite"
+        raise FileNotFoundError(f"Check the profile path in {PIN}.")
+    snap = HOME / "snap/firefox/common"
+    bases = (
+        CONFIG / "mozilla/firefox",
+        HOME / ".config/mozilla/firefox",
+        HOME / ".mozilla/firefox",
+        snap / ".config/mozilla/firefox",
+        snap / ".mozilla/firefox",
+    )
+    for base in dict.fromkeys(bases):
+        ini = configparser.ConfigParser(interpolation=None, strict=False)
+        ini.read(base / "profiles.ini", encoding="utf-8-sig")
+        preferred = {base / v["Default"] for k, v in ini.items()
+                     if k.startswith("Install") and v.get("Default")}
+        profiles = {base / v["Path"] for k, v in ini.items()
+                    if k.startswith("Profile") and v.get("Path")}
+        release = {p for p in profiles if p.name.endswith(".default-release")}
+        for paths in (preferred, release, profiles, set(base.glob("*.default-release"))):
+            found = {p / "places.sqlite" for p in paths if (p / "places.sqlite").is_file()}
+            if len(found) == 1:
+                return found.pop()
+            if len(found) > 1:
+                break
+        if any((p / "places.sqlite").is_file() for p in preferred | profiles | set(base.glob("*.default-release"))):
+            break
+    raise FileNotFoundError(f"Set the Firefox profile directory in {PIN} (one absolute path).")
+
+
+def connect():
+    db = sqlite3.connect(database().as_uri() + "?mode=ro", uri=True, timeout=0.1)
+    db.execute("PRAGMA query_only=ON")
+    db.execute("PRAGMA trusted_schema=OFF")
+    db.execute("PRAGMA temp_store=MEMORY")
+    db.text_factory = lambda b: b.decode("utf-8", "replace")
+    return db
+
+
+VISIBLE = """last_visit_date IS NOT NULL AND hidden=0
+             AND (url GLOB 'https://*' OR url GLOB 'http://*')"""
+
+
+def search(terms):
+    words = list(dict.fromkeys(t.casefold() for t in terms if t.strip()))
+    if not 2 <= sum(map(len, words)) <= 256 or len(words) > 16:
+        return []
+    with closing(connect()) as db:
+        deadline = time.monotonic() + 2.5
+        db.set_progress_handler(lambda: int(time.monotonic() > deadline), 10000)
+        if all(w.isascii() for w in words):
+            # SQLite lower() is ASCII only. instr() treats '%' and '_' literally.
+            expr = "lower(coalesce(title,'') || char(10) || url)"
+        else:
+            db.create_function("fold", 1, str.casefold)
+            expr = "fold(coalesce(title,'') || char(10) || url)"
+        clause = " AND ".join(f"instr({expr}, ?) > 0" for _ in words)
+        query = f"""SELECT guid FROM moz_places WHERE {VISIBLE} AND {clause}
+                    ORDER BY last_visit_date DESC LIMIT 12"""
+        return [r[0] for r in db.execute(query, words)]
+
+
+def lookup(db, guid):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{12}", guid):
+        return None
+    return db.execute(f"SELECT title,url FROM moz_places WHERE guid=? AND {VISIBLE}",
+                      (guid,)).fetchone()
+
+
+def metas(ids):
+    result = []
+    with closing(connect()) as db:
+        for guid in ids[:12]:
+            row = lookup(db, guid)
+            if not row:
+                continue
+            title, url = row
+            description = url.split("?", 1)[0].split("#", 1)[0]
+            info = dict(id=guid, name=" ".join((title or description).split())[:180],
+                        description=description[:240], gicon="firefox")
+            result.append({k: GLib.Variant("s", v) for k, v in info.items()})
+    return result
+
+
+def launch(url):
+    subprocess.Popen([FIREFOX, url], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+def call(conn, sender, path, interface, method, params, invocation):
+    global last_use
+    last_use = time.monotonic()
+    args = params.unpack()
+    try:
+        if method in ("GetInitialResultSet", "GetSubsearchResultSet"):
+            reply = GLib.Variant("(as)", (search(args[-1]),))
+        elif method == "GetResultMetas":
+            reply = GLib.Variant("(aa{sv})", (metas(args[0]),))
+        elif method == "ActivateResult":
+            with closing(connect()) as db:
+                row = lookup(db, args[0])
+            if row:
+                launch(row[1])
+            reply = None
+        elif method == "LaunchSearch":
+            launch("about:firefoxview#history")
+            reply = None
+        else:
+            invocation.return_dbus_error(NAME + ".Unknown", "Unknown method")
+            return
+        invocation.return_value(reply)
+    except (OSError, sqlite3.Error, ValueError, configparser.Error):
+        # Do not log terms, titles or URLs. A busy profile can be retried next time.
+        if method.startswith("Get"):
+            sig = "(aa{sv})" if method == "GetResultMetas" else "(as)"
+            invocation.return_value(GLib.Variant(sig, ([],)))
+        else:
+            invocation.return_dbus_error(NAME + ".Unavailable", "History unavailable")
+
+
+def run():
+    loop = GLib.MainLoop()
+    def register(conn, name):
+        conn.register_object(OBJECT, NODE.interfaces[0], call, None, None)
+    def idle():
+        if time.monotonic() - last_use > 60:
+            loop.quit()
+            return False
+        return True
+    owner = Gio.bus_own_name(Gio.BusType.SESSION, NAME, Gio.BusNameOwnerFlags.NONE,
+                             register, None, lambda *_: loop.quit())
+    GLib.timeout_add_seconds(10, idle)
+    loop.run()
+    Gio.bus_unown_name(owner)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--check"]:
+        try:
+            print(database())
+            with closing(connect()) as db:
+                db.execute(f"SELECT guid,title,url FROM moz_places WHERE {VISIBLE} LIMIT 1").fetchone()
+            print("OK - Firefox history is readable.")
+        except (OSError, sqlite3.Error, ValueError, configparser.Error) as err:
+            sys.exit(str(err))
+    elif len(sys.argv) == 1:
+        last_use = time.monotonic()
+        run()
+    else:
+        sys.exit("gnome-firefox-history [--check]")

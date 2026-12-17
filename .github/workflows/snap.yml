@@ -1,0 +1,34 @@
+name: Check the Firefox Snap database
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - src/gnome-firefox-history
+      - .github/workflows/snap.yml
+
+permissions:
+  contents: read
+
+jobs:
+  read-history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Firefox from the Snap Store
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-gi gir1.2-glib-2.0 snapd
+          sudo snap wait system seed.loaded
+          sudo snap install firefox
+          snap list firefox
+      - name: Create a profile with Firefox and read its Places database
+        run: |
+          timeout 120 snap run firefox --headless --screenshot /tmp/test.png about:blank
+          output=$(./src/gnome-firefox-history --check)
+          echo "$output"
+          [[ "$output" == "$HOME/snap/firefox/"* ]]
