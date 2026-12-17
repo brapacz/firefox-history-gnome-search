@@ -36,6 +36,53 @@ This project publishes files on GitHub Releases. It does not publish a signed
 APT repository, so there is no `sources.list` entry to add. Running
 `apt update` and `apt upgrade` alone will not fetch new releases.
 
+## Enable Firefox's built-in GNOME search provider
+
+**Firefox** supplies native results while the browser is running.
+**Firefox History** is the separate provider installed by this package.
+
+1. Open `about:config` in Firefox, set `browser.gnome-search-provider.enabled`
+   to `true`, then quit and reopen Firefox.
+2. Open **GNOME Settings → Search**. If **Firefox** is listed, enable it
+   and skip the registration commands below.
+3. If **Firefox** is missing, check that your Firefox DEB uses
+   `/usr/bin/firefox` and `firefox.desktop`. With Firefox running, verify
+   that the following command prints `org.mozilla.firefox.SearchProvider`.
+
+   ```sh
+   busctl --user list | grep -F org.mozilla.firefox.SearchProvider
+   ```
+
+If the D-Bus name is present but the GNOME entry is missing, use the
+[Mozilla registration files](https://github.com/mozilla-firefox/firefox/tree/main/browser/components/shell/search-provider-files)
+below. These commands work in Bash and Fish. They write system-wide files
+and replace any existing files at those paths. Skip any file already
+provided by your distribution. `AutoStart=false` keeps GNOME Shell from
+starting Firefox when you type a search.
+
+```sh
+printf '%s\n' \
+    '[Shell Search Provider]' \
+    'DesktopId=firefox.desktop' \
+    'BusName=org.mozilla.firefox.SearchProvider' \
+    'ObjectPath=/org/mozilla/firefox/SearchProvider' \
+    'Version=2' \
+    'AutoStart=false' \
+    | sudo tee /usr/share/gnome-shell/search-providers/org.mozilla.firefox.search-provider.ini
+
+printf '%s\n' \
+    '[D-BUS Service]' \
+    'Name=org.mozilla.firefox.SearchProvider' \
+    'Exec=/usr/bin/firefox' \
+    | sudo tee /usr/share/dbus-1/services/org.mozilla.firefox.SearchProvider.service
+```
+
+After manual registration, sign out and back in, start Firefox and enable
+**Firefox** in **Settings → Search**. Press **Super** and type part of a
+recently visited page title. Look for the result under **Firefox**.
+To keep **Firefox History** available only when Firefox is closed, enable
+the optional filter below.
+
 ## Optional: hide matches while Firefox is running
 
 By default, the provider searches the database whether Firefox is open or
