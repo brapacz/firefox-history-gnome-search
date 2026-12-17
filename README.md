@@ -126,3 +126,11 @@ git push origin v1.0.2
 runs the tests, builds the DEB and publishes it to GitHub Releases. The tag
 supplies the package version. Use `vMAJOR.MINOR.PATCH` with decimal numbers
 and no leading zeros.
+
+## TODO
+
+- [ ] Publish a signed APT repository for automatic updates. Set up a dedicated
+  signing key in the `APT_SIGNING_KEY` GitHub Actions secret, publish signed
+  package indexes on release and document the one-time `Signed-By` setup.
+  Verify installation on a clean Ubuntu system with `sudo apt update` and
+  `sudo apt install gnome-firefox-history`.
