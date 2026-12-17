@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Firefox History
+Comment=Open the browsing history in Firefox
+Icon=firefox
+Exec=firefox "about:firefoxview#history"
+Terminal=false
+Categories=Network;WebBrowser;

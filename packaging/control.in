@@ -1,0 +1,12 @@
+Package: gnome-firefox-history
+Version: @VERSION@
+Architecture: all
+Maintainer: brapacz <6388552+brapacz@users.noreply.github.com>
+Homepage: https://github.com/brapacz/firefox-history-gnome-search
+Depends: python3 (>= 3.10), python3-gi, gir1.2-glib-2.0
+Suggests: firefox
+Section: gnome
+Priority: optional
+Description: Search Firefox history from GNOME Shell even when Firefox is closed
+ Local, on-demand read-only search of Firefox Places. Enable Firefox History
+ in GNOME Settings, Search. No browser extension or separate index is needed.

@@ -1,0 +1,108 @@
+# Firefox History for GNOME Search
+
+Press **Super** and type part of a page title or URL to find a site you visited
+in Firefox. **Firefox can be closed.** Typing a query reads the local history
+database. Selecting a result opens the page in Firefox.
+
+The provider reads Firefox's `places.sqlite` in read-only mode. It makes no
+network requests, keeps no separate index and needs no browser extension.
+D-Bus starts it on demand and it exits after about a minute of inactivity.
+
+## Install with APT
+
+You need GNOME Shell and Firefox. The provider checks native profiles first,
+then looks under `~/snap/firefox/common/`. If you switched Firefox packages,
+check the path printed below to make sure it points to your current profile.
+
+1. Download the `.deb` from the [latest release](https://github.com/brapacz/firefox-history-gnome-search/releases/latest).
+2. In the download directory, run the following commands. Adjust the filename
+   to match your version.
+
+   ```sh
+   sudo apt install ./gnome-firefox-history_1.0.1_all.deb
+   gnome-firefox-history --check
+   ```
+
+3. Sign out and back in. Open **Settings → Search** and enable **Firefox History**.
+   It is off by default. If **Firefox** also appears, you can disable that entry
+   to avoid duplicate results.
+
+### Updates
+
+The command above registers the package with APT. To upgrade, download a
+newer DEB and run the same `sudo apt install ./filename.deb` command with
+its filename. Check the installed version with `apt policy gnome-firefox-history`.
+
+This project publishes files on GitHub Releases. It does not publish a signed
+APT repository, so there is no `sources.list` entry to add. Running
+`apt update` and `apt upgrade` alone will not fetch new releases.
+
+## Does it work while Firefox is running?
+
+Yes. The provider reads committed visits whether Firefox is open or closed.
+New visits may take a moment to appear. If both search providers are enabled,
+GNOME can show the same page twice.
+
+## Try it with Firefox closed
+
+1. Visit a page in a normal window with history enabled. For example, visit
+   [Łódź on Wikipedia](https://pl.wikipedia.org/wiki/Łódź).
+2. Quit Firefox, press **Super** and type `łódź`. Matching ignores case and
+   supports Polish letters, so `ŁÓDŹ` also matches. Accents matter.
+3. Firefox should stay closed until you select a result. Selecting the section
+   heading opens Firefox's history view.
+
+Each word must match the title or URL. Use 2–256 characters and up to 16
+distinct words. The provider returns up to 12 recent, visible HTTP(S) pages
+with recorded visits. GNOME decides how many to show. Private visits and
+unvisited bookmarks are excluded.
+
+**Privacy:** Titles and addresses can appear on screen during screen sharing.
+The GNOME switch controls search results in the overview. Other processes
+on your session bus can still query the provider.
+
+## Troubleshooting
+
+Run `gnome-firefox-history --check` to see which database is in use. If the
+profile is missing or ambiguous, open `about:support` in Firefox and copy the
+**Profile Directory** path. Save that absolute directory path on a single
+line in `~/.config/gnome-firefox-history/profile` (create the directory if needed).
+Remove the file to restore automatic detection. This setting controls which
+history is searched. Firefox decides which window and profile open a result.
+
+If the database is busy or a query times out, try again with a more specific
+term. To uninstall, run `sudo apt remove gnome-firefox-history` and sign in
+again. This leaves your Firefox profile intact.
+
+## Build and test
+
+On Debian or Ubuntu, install `dpkg`, `python3` (3.10+), `python3-gi`,
+`gir1.2-glib-2.0`, `libglib2.0-bin` and `dbus-daemon`. From the repository root, run
+
+```sh
+/usr/bin/python3 -m unittest discover -s tests -v
+./build.sh 1.0.1
+dpkg-deb --info dist/gnome-firefox-history_1.0.1_all.deb
+```
+
+The tests use temporary profiles. A separate [Snap check](https://github.com/brapacz/firefox-history-gnome-search/actions/workflows/snap.yml)
+starts Firefox headlessly on Ubuntu, then verifies that `--check` can read
+the new Snap database. It does not test the GNOME interface.
+
+The build stages the script from `src/`
+and the integration files from `packaging/` in a temporary directory.
+It requires no root privileges.
+
+## Publish a release
+
+Push a version tag on the commit to release. For version 1.0.2, run
+
+```sh
+git tag v1.0.2
+git push origin v1.0.2
+```
+
+[GitHub Actions](https://github.com/brapacz/firefox-history-gnome-search/actions/workflows/release.yml)
+runs the tests, builds the DEB and publishes it to GitHub Releases. The tag
+supplies the package version. Use `vMAJOR.MINOR.PATCH` with decimal numbers
+and no leading zeros.
