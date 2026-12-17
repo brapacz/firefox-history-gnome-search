@@ -32,6 +32,25 @@ XML = f"""<node><interface name="{IFACE}">
 NODE = Gio.DBusNodeInfo.new_for_xml(XML)
 
 
+def firefox_running(proc=Path("/proc")):
+    """Check this user's browser processes, even without the native D-Bus provider."""
+    names = {"firefox", "firefox-bin", "firefox-esr"}
+    uid = os.getuid()
+    for process in proc.iterdir():
+        try:
+            if not process.name.isdecimal() or process.stat().st_uid != uid:
+                continue
+            if (process / "comm").read_text(errors="replace").strip() in names:
+                return True
+            # A process can rename its main thread.
+            if (process / "exe").readlink().name.removesuffix(" (deleted)") in names:
+                return True
+        except OSError:
+            # Processes can exit between listing /proc and inspecting the entry.
+            continue
+    return False
+
+
 def database():
     if PIN.is_file():
         path = Path(PIN.read_text().strip()).expanduser()
@@ -45,6 +64,7 @@ def database():
         HOME / ".mozilla/firefox",
         snap / ".config/mozilla/firefox",
         snap / ".mozilla/firefox",
+        HOME / "snap/firefox/current/.config/mozilla/firefox",
     )
     for base in dict.fromkeys(bases):
         ini = configparser.ConfigParser(interpolation=None, strict=False)
@@ -125,15 +145,27 @@ def launch(url):
                      start_new_session=True)
 
 
+def visible_results(rows):
+    """Only inspect processes after a successful read with matches, and only on opt-in."""
+    if rows and (PIN.parent / "hide-when-running").is_file() and firefox_running():
+        return []
+    return rows
+
+
+def empty_results(method):
+    signature = "(aa{sv})" if method == "GetResultMetas" else "(as)"
+    return GLib.Variant(signature, ([],))
+
+
 def call(conn, sender, path, interface, method, params, invocation):
     global last_use
     last_use = time.monotonic()
     args = params.unpack()
     try:
         if method in ("GetInitialResultSet", "GetSubsearchResultSet"):
-            reply = GLib.Variant("(as)", (search(args[-1]),))
+            reply = GLib.Variant("(as)", (visible_results(search(args[-1])),))
         elif method == "GetResultMetas":
-            reply = GLib.Variant("(aa{sv})", (metas(args[0]),))
+            reply = GLib.Variant("(aa{sv})", (visible_results(metas(args[0])),))
         elif method == "ActivateResult":
             with closing(connect()) as db:
                 row = lookup(db, args[0])
@@ -150,8 +182,7 @@ def call(conn, sender, path, interface, method, params, invocation):
     except (OSError, sqlite3.Error, ValueError, configparser.Error):
         # Do not log terms, titles or URLs. A busy profile can be retried next time.
         if method.startswith("Get"):
-            sig = "(aa{sv})" if method == "GetResultMetas" else "(as)"
-            invocation.return_value(GLib.Variant(sig, ([],)))
+            invocation.return_value(empty_results(method))
         else:
             invocation.return_dbus_error(NAME + ".Unavailable", "History unavailable")
 

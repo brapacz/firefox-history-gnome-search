@@ -8,7 +8,7 @@ from contextlib import closing
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "src/gnome-firefox-history"
 loader = SourceFileLoader("history", str(SCRIPT))
@@ -82,11 +82,75 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(history.database(), snap)
 
     def test_snap_paths(self):
-        for subdir in (".mozilla/firefox", ".config/mozilla/firefox"):
+        for subdir in ("common/.mozilla/firefox", "common/.config/mozilla/firefox",
+                       "current/.config/mozilla/firefox"):
             with self.subTest(subdir=subdir):
-                path = self.profile("snap/firefox/common/" + subdir)
+                path = self.profile("snap/firefox/" + subdir)
                 self.assertEqual(history.database(), path)
                 path.unlink()
+
+    def test_browser_process_detection(self):
+        process = self.home / "123"
+        process.mkdir()
+        for name in ("firefox", "firefox-bin", "firefox-esr"):
+            (process / "comm").write_text(name + "\n")
+            self.assertTrue(history.firefox_running(self.home))
+        (process / "comm").write_text("firefox-helper")
+        self.assertFalse(history.firefox_running(self.home))
+        (process / "exe").symlink_to("/snap/firefox/current/usr/lib/firefox/firefox")
+        self.assertTrue(history.firefox_running(self.home))
+        with patch.object(history.os, "getuid", return_value=os.getuid() + 1):
+            self.assertFalse(history.firefox_running(self.home))
+
+    def request(self, method="GetInitialResultSet", terms=("łódź",)):
+        invocation = Mock()
+        params = history.GLib.Variant("(as)", (list(terms),))
+        if method == "GetSubsearchResultSet":
+            params = history.GLib.Variant("(asas)", ([], list(terms)))
+        history.call(None, None, None, None, method, params, invocation)
+        return invocation.return_value.call_args.args[0].unpack()[0]
+
+    def enable_filter(self):
+        history.PIN.parent.mkdir(parents=True)
+        flag = history.PIN.parent / "hide-when-running"
+        flag.touch()
+        return flag
+
+    def test_no_process_check_by_default(self):
+        self.profile()
+        with patch.object(history, "firefox_running", return_value=True) as running:
+            self.assertEqual(self.request(), ["page00000001"])
+            running.assert_not_called()
+
+    def test_no_process_check_if_database_unavailable_or_no_match(self):
+        self.enable_filter()
+        with patch.object(history, "firefox_running") as running:
+            self.assertEqual(self.request(), [])
+            self.profile()
+            self.assertEqual(self.request(terms=["missing"]), [])
+            with patch.object(history, "connect", side_effect=sqlite3.OperationalError("busy")):
+                self.assertEqual(self.request(), [])
+            running.assert_not_called()
+
+    def test_filter_runs_after_database_read_and_reloads_live(self):
+        self.profile()
+        flag = self.enable_filter()
+        with patch.object(history, "search", wraps=history.search) as search:
+            def check_process():
+                search.assert_called_once()
+                return True
+
+            with patch.object(history, "firefox_running", side_effect=check_process):
+                self.assertEqual(self.request(), [])
+        with patch.object(history, "firefox_running", return_value=True) as running:
+            self.assertEqual(self.request("GetSubsearchResultSet"), [])
+            self.assertEqual(self.request("GetResultMetas", ["page00000001"]), [])
+            running.return_value = False
+            self.assertEqual(self.request(), ["page00000001"])
+            running.return_value = True
+            flag.unlink()
+            self.assertEqual(self.request(), ["page00000001"])
+            self.assertEqual(running.call_count, 3)
 
     def test_dbus_search_with_firefox_closed(self):
         self.profile()

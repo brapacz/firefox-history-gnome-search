@@ -1,8 +1,8 @@
 # Firefox History for GNOME Search
 
-Press **Super** and type part of a page title or URL to find a site you visited
-in Firefox. **Firefox can be closed.** Typing a query reads the local history
-database. Selecting a result opens the page in Firefox.
+**Search your history even when Firefox is closed.** Press **Super** and type part
+of a page title or URL. Firefox opens only when you select a result or the
+history heading.
 
 The provider reads Firefox's `places.sqlite` in read-only mode. It makes no
 network requests, keeps no separate index and needs no browser extension.
@@ -11,7 +11,7 @@ D-Bus starts it on demand and it exits after about a minute of inactivity.
 ## Install with APT
 
 You need GNOME Shell and Firefox. The provider checks native profiles first,
-then looks under `~/snap/firefox/common/`. If you switched Firefox packages,
+then looks under `~/snap/firefox/`. If you switched Firefox packages,
 check the path printed below to make sure it points to your current profile.
 
 1. Download the `.deb` from the [latest release](https://github.com/brapacz/firefox-history-gnome-search/releases/latest).
@@ -24,8 +24,7 @@ check the path printed below to make sure it points to your current profile.
    ```
 
 3. Sign out and back in. Open **Settings → Search** and enable **Firefox History**.
-   It is off by default. If **Firefox** also appears, you can disable that entry
-   to avoid duplicate results.
+   It is off by default. If you see duplicate results, disable the separate **Firefox** entry.
 
 ### Updates
 
@@ -37,11 +36,32 @@ This project publishes files on GitHub Releases. It does not publish a signed
 APT repository, so there is no `sources.list` entry to add. Running
 `apt update` and `apt upgrade` alone will not fetch new releases.
 
-## Does it work while Firefox is running?
+## Optional: hide matches while Firefox is running
 
-Yes. The provider reads committed visits whether Firefox is open or closed.
-New visits may take a moment to appear. If both search providers are enabled,
-GNOME can show the same page twice.
+By default, the provider searches the database whether Firefox is open or
+closed. It never checks running processes in this mode. If the database is
+unavailable or the query has no matches, GNOME receives an empty list.
+
+To use Firefox's native results while the browser is running, enable both
+providers in GNOME and create this empty file:
+
+```sh
+mkdir -p ~/.config/gnome-firefox-history
+touch ~/.config/gnome-firefox-history/hide-when-running
+```
+
+With this file present, the provider checks for Firefox processes owned by
+your Linux user **only after reading matches**. A running Firefox process
+hides those matches, even if it belongs to another profile or the native
+provider is disabled. The setting takes effect on the next search.
+
+To restore the default, run
+
+```sh
+rm -f ~/.config/gnome-firefox-history/hide-when-running
+```
+
+If you set `XDG_CONFIG_HOME`, use that directory in place of `~/.config`.
 
 ## Try it with Firefox closed
 
