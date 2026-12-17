@@ -28,7 +28,19 @@ jobs:
           snap list firefox
       - name: Create a profile with Firefox and read its Places database
         run: |
-          timeout 120 snap run firefox --headless --screenshot /tmp/test.png about:blank
+          snap run firefox --headless --no-remote about:blank &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            if find "$HOME/snap/firefox" -name places.sqlite -size +0c -print -quit 2>/dev/null | grep -q .; then
+              break
+            fi
+            sleep 1
+          done
+          find "$HOME/snap/firefox" \( -name profiles.ini -o -name places.sqlite \) -print
+          ps -u "$USER" -o pid,comm | grep -E 'firefox|MainThread' || true
+          kill "$pid"
+          wait "$pid" || true
           output=$(./src/gnome-firefox-history --check)
           echo "$output"
           [[ "$output" == "$HOME/snap/firefox/"* ]]
